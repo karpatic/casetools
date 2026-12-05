@@ -5,25 +5,42 @@ import { sanitizeForKey } from './../../utils/utils.js';
 import {getTitle} from './../../utils/gpt/getTitle.js' 
 import { isImageFile, imageFileToA4PdfBlob } from './../../utils/pdf/imageToPdf.js';
 import { extractHighlightsFromPdf, updateEvidenceMarkupMetadata } from './../../utils/pdf/markup.js';
+import pageCount from './../../utils/pdf/pageCount.js';
 import LoadingModal from './../LoadingModal.jsx';
 
+async function readOptionalMetadata(read, timeoutMs) {
+    let timer;
+    try {
+        return await Promise.race([
+            read(),
+            new Promise((resolve) => { timer = setTimeout(resolve, timeoutMs); }),
+        ]);
+    } catch (error) {
+        console.warn('Could not read optional evidence metadata:', error);
+    } finally {
+        clearTimeout(timer);
+    }
+}
 
 const EvidenceUpload = ({ pickedCase, cases, setCases }) => { 
     const [files, setFiles] = React.useState([]); 
     const [uploading, setUploading] = React.useState(false); 
     const [currentFileIndex, setCurrentFileIndex] = React.useState(0); 
     const [uploadProgress, setUploadProgress] = React.useState(0); 
+    const [uploadMessage, setUploadMessage] = React.useState('');
 
     const handleFileChange = (event) => { 
         // Convert FileList object to array for easier manipulation 
         const fileArray = Array.from(event.target.files); 
         setFiles(prevFiles => [...prevFiles, ...fileArray]); 
+        event.target.value = '';
     }; 
 
     const handleFolderChange = (event) => { 
         // Convert FileList object to array for easier manipulation 
         const fileArray = Array.from(event.target.files); 
         setFiles(prevFiles => [...prevFiles, ...fileArray]); 
+        event.target.value = '';
     }; 
 
     const removeFile = (indexToRemove) => { 
@@ -31,77 +48,80 @@ const EvidenceUpload = ({ pickedCase, cases, setCases }) => {
     }; 
 
     const handleUpload = async () => { 
-        console.log('Uploading files:', files); 
-        if (files.length === 0) return; 
-        const lastPacketNumber = Math.max(...Object.keys(cases[pickedCase]) 
-        ?.filter(key => key.startsWith('evidencePacket_')) 
-        ?.map(key => parseInt(key.split('_')[1])) || 0) 
+        if (uploading || files.length === 0) return;
+        const lastPacketNumber = Math.max(0, ...Object.keys(cases[pickedCase] || {})
+            .filter(key => /^evidencePacket_\d+$/.test(key))
+            .map(key => Number(key.split('_')[1])));
 
-        console.log('[lastPacketNumber]', lastPacketNumber); 
-        if(lastPacketNumber <= 0){ 
+        if (!lastPacketNumber) {
             alert('You must create a packet first'); 
             return false; 
         } 
 
-        let newEvidence = cases[pickedCase]?.evidence || []; 
-
         setUploading(true); 
         setCurrentFileIndex(0); 
         setUploadProgress(0); 
+        setUploadMessage('');
 
-        // Upload files sequentially to localForage 
-        for (let i = 0; i < files.length; i++) { 
-            setCurrentFileIndex(i); 
-            setUploadProgress(Math.round((i / files.length) * 100)); 
-
-            const file = files[i];
-            const shouldConvertImage = isImageFile(file);
-
-            const finalFileName = shouldConvertImage
-                ? file.name.replace(/\.(jpe?g|png)$/i, '.pdf')
-                : file.name;
-
-            const storageBlob = shouldConvertImage
-                ? await imageFileToA4PdfBlob(file)
-                : file;
-            let highlightedSelections = null;
-
-            if (finalFileName.toLowerCase().endsWith('.pdf')) {
+        const failedFiles = [];
+        let skippedTitles = 0;
+        try {
+            for (const [index, file] of files.entries()) {
+                setCurrentFileIndex(index);
+                setUploadProgress(Math.round((index / files.length) * 100));
                 try {
-                    highlightedSelections = await extractHighlightsFromPdf(storageBlob);
+                    const convertImage = isImageFile(file);
+                    const fileName = convertImage ? file.name.replace(/\.(jpe?g|png)$/i, '.pdf') : file.name;
+                    const blob = convertImage ? await imageFileToA4PdfBlob(file) : file;
+                    const storageKey = `${pickedCase}_${sanitizeForKey(fileName)}`;
+                    const isPdf = fileName.toLowerCase().endsWith('.pdf');
+                    const oldFile = cases[pickedCase].evidence?.find(item => item.fileName === fileName);
+                    await localforage.setItem(storageKey, blob);
+
+                    const [highlightedSelections, titleMetadata, pages] = await Promise.all([
+                        isPdf && readOptionalMetadata(() => extractHighlightsFromPdf(blob), 10000),
+                        isPdf && !oldFile?.title && localStorage.getItem('apiKey') &&
+                            readOptionalMetadata(() => getTitle(cases, pickedCase, fileName), 20000),
+                        isPdf && readOptionalMetadata(async () => pageCount(await blob.arrayBuffer()), 10000),
+                    ]);
+                    if (isPdf && !oldFile?.title && !titleMetadata?.title) skippedTitles++;
+
+                    setCases(previous => {
+                        const currentCase = previous[pickedCase];
+                        if (!currentCase) return previous;
+                        const evidence = currentCase.evidence || [];
+                        const existing = evidence.find(item => item.fileName === fileName);
+                        const entry = updateEvidenceMarkupMetadata({
+                            ...existing,
+                            ...(titleMetadata?.title ? titleMetadata : {}),
+                            title: existing?.title || titleMetadata?.title || fileName,
+                            pages: pages || titleMetadata?.pages || existing?.pages,
+                            fileName,
+                            storageKey,
+                            evidencePacket: existing?.evidencePacket || lastPacketNumber,
+                            fileSize: blob.size,
+                        }, highlightedSelections, { replace: true });
+                        return {
+                            ...previous,
+                            [pickedCase]: {
+                                ...currentCase,
+                                evidence: [...evidence.filter(item => item.fileName !== fileName), entry],
+                            },
+                        };
+                    });
                 } catch (error) {
-                    console.warn(`Could not extract highlighted text from ${finalFileName}:`, error);
+                    console.error('Could not save evidence:', error);
+                    failedFiles.push(file);
                 }
             }
-
-            // Store file in localForage 
-            const sanitizedFilename = sanitizeForKey(finalFileName); 
-            const storageKey = `${pickedCase}_${sanitizedFilename}`; 
-            await localforage.setItem(storageKey, storageBlob); 
-            
-            // Update evidence list. just one 
-            const oldFile = newEvidence.find(evidence => evidence.fileName === finalFileName); 
-            const titleObj = (!oldFile || !oldFile['title'])
-                ? await getTitle(cases, pickedCase, finalFileName)
-                : {};
-            const finalObj = updateEvidenceMarkupMetadata({
-                ...oldFile,
-                ...titleObj,
-                fileName: finalFileName,
-                storageKey: storageKey,
-                evidencePacket: oldFile?.evidencePacket || lastPacketNumber,
-                fileSize: storageBlob.size,
-            }, highlightedSelections, { replace: true });
-            newEvidence = newEvidence.filter(evidence => evidence.fileName !== finalFileName);
-            newEvidence.push(finalObj);
+        } finally {
+            setUploading(false);
+            setFiles(failedFiles);
+            setUploadMessage([
+                failedFiles.length ? `Could not save ${failedFiles.length} file(s). Retry the selected files.` : '',
+                skippedTitles ? `Used the filename as the title for ${skippedTitles} file(s). You can edit titles in the evidence table.` : '',
+            ].filter(Boolean).join(' '));
         }
-        let newCases = JSON.parse(JSON.stringify(cases));  
-        newCases[pickedCase].evidence = newEvidence;
-        // console.log('newEvidence', JSON.stringify(newEvidence, null, 2));
-        setCases( newCases ); 
-        setUploading(false);
-        setUploadProgress(100);
-        setFiles([]);
     };
 
     return (
@@ -121,10 +141,11 @@ const EvidenceUpload = ({ pickedCase, cases, setCases }) => {
                 </div>
                 <p>Uploading file {currentFileIndex + 1} of {files.length}: {files[currentFileIndex]?.name}</p>
             </LoadingModal>
+            {uploadMessage && <p role="status">{uploadMessage}</p>}
             <div className="mb-3">
                 <div className="mb-2">
                     <label className="me-3">Select individual files:</label>
-                    <input type="file" multiple accept="application/pdf,image/jpeg,image/jpg,image/png" onChange={handleFileChange} className="form-control" />
+                    <input type="file" multiple accept="application/pdf,image/jpeg,image/jpg,image/png" onChange={handleFileChange} disabled={uploading} className="form-control" />
                 </div>
                 
                 <div>
@@ -134,6 +155,7 @@ const EvidenceUpload = ({ pickedCase, cases, setCases }) => {
                         webkitdirectory="true" 
                         directory="true" 
                         onChange={handleFolderChange} 
+                        disabled={uploading}
                         className="form-control" 
                     />
                 </div>
