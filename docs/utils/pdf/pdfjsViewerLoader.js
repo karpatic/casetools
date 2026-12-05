@@ -115,10 +115,14 @@ function rewritePdfjsViewerScript(viewerScript, {
         'sandbox script URL',
         target,
     );
+    // PDF.js moved the debugger URL from its options table into the debugger loader.
+    const debuggerUrlPrefix = rewrittenScript.includes('const debuggerSrc = "./debugger.mjs"')
+        ? 'const debuggerSrc = '
+        : 'value: ';
     rewrittenScript = replaceRequiredLiteral(
         rewrittenScript,
-        'value: "./debugger.mjs"',
-        `value: "${pdfjsWebUrl}debugger.mjs"`,
+        `${debuggerUrlPrefix}"./debugger.mjs"`,
+        `${debuggerUrlPrefix}"${pdfjsWebUrl}debugger.mjs"`,
         'debugger script URL',
         target,
     );

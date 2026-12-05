@@ -113,6 +113,15 @@ const defaultDocument = { value: "compressed.tracemonkey-pldi-09.pdf" };
     assert.match(rewrittenScript, /value: "https:\/\/mozilla\.github\.io\/pdf\.js\/build\/pdf\.sandbox\.mjs"/);
     assert.match(rewrittenScript, /value: "https:\/\/mozilla\.github\.io\/pdf\.js\/web\/debugger\.mjs"/);
     assert.match(rewrittenScript, /value: ""/);
+
+    const currentViewerScript = viewerScript.replace(
+        'const debuggerScript = { value: "./debugger.mjs" };',
+        'const debuggerSrc = "./debugger.mjs";',
+    );
+    assert.match(
+        rewritePdfjsViewerScript(currentViewerScript, urls),
+        /const debuggerSrc = "https:\/\/mozilla\.github\.io\/pdf\.js\/web\/debugger\.mjs";/,
+    );
 });
 
 test('viewer script rewrite errors identify changed upstream constants', () => {
