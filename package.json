@@ -5,6 +5,8 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
+    "release:prepare": "node scripts/version-assets.js",
+    "pretest": "node scripts/version-assets.js --check",
     "test": "node --test"
   },
   "keywords": [],

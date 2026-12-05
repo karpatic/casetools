@@ -9,7 +9,10 @@ import showToast from '../showToast.js';
 import localforage from 'localforage';
 import { extractHighlightsFromPdf, updateEvidenceMarkupMetadata } from './../../utils/pdf/markup.js';
 
-const PDFJS_CASE_VIEWER_URL = './pdfjs-case-viewer.html';
+const pdfjsCaseViewerUrl = new URL('./pdfjs-case-viewer.html', document.baseURI);
+const release = document.querySelector('meta[name="casetools-release"]')?.content;
+if (release) pdfjsCaseViewerUrl.searchParams.set('v', release);
+const PDFJS_CASE_VIEWER_URL = pdfjsCaseViewerUrl.href;
 
 // evidence, setEvidence 
 const EvidenceTable = ({ cases, setCases, pickedCase, setMarkupFilename }) => { 

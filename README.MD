@@ -7,6 +7,10 @@ The site is served using an index.html page which contains nothing more than
 1. An Import Map: ["react", "react-dom", "marked", "tesseract", "pdf-lib", "tabulator-tables", "bootstrap", "localforage"]
 2. An App.jsx entry point which can use the import map.
 
+### Release asset versions
+
+Before committing changes to the site, run `npm run release:prepare` and commit any changes to `docs/index.html` and `docs/pdfjs-case-viewer.html` with the source changes. The command derives a version from the site code and uses it for local JavaScript requests and the embedded PDF viewer. `npm test` checks that the release version matches the source. Browsers pick up the new asset URLs when they receive the updated homepage.
+
 ### File Structure
 
 The project file structure is organized as follows:
