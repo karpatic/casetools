@@ -23,12 +23,12 @@
         import {
             rewritePdfjsViewerHtml,
             rewritePdfjsViewerScript,
-        } from './utils/pdf/pdfjsViewerLoader.js?v=95bee7ffa7dc9826';
+        } from './utils/pdf/pdfjsViewerLoader.js?v=e34fa5e905d25dd7';
 
         const PDFJS_ROOT = 'https://mozilla.github.io/pdf.js/';
         const PDFJS_WEB = `${PDFJS_ROOT}web/`;
         const PDFJS_BUILD = `${PDFJS_ROOT}build/`;
-        const BRIDGE_URL = new URL('./utils/pdf/pdfjsCaseViewerBridge.js?v=95bee7ffa7dc9826', window.location.href).href;
+        const BRIDGE_URL = new URL('./utils/pdf/pdfjsCaseViewerBridge.js?v=e34fa5e905d25dd7', window.location.href).href;
 
         try {
             const [viewerHtml, viewerScript] = await Promise.all([

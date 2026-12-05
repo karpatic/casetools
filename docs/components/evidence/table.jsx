@@ -514,6 +514,9 @@ const EvidenceTable = ({ cases, setCases, pickedCase, setMarkupFilename }) => {
         if (deletingEvidence || !window.confirm('Delete all evidence files and compiled packet PDFs for this case? This action cannot be undone.')) {
             return;
         }
+        if (!window.confirm(`Final confirmation: permanently delete all evidence and compiled PDFs across every packet in "${pickedCase}"?`)) {
+            return;
+        }
 
         const currentCase = cases[pickedCase];
         const currentEvidence = currentCase.evidence || [];
