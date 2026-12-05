@@ -4,6 +4,8 @@ import React from 'react';
 import { sanitizeForKey } from './../../utils/utils.js';
 import {getTitle} from './../../utils/gpt/getTitle.js' 
 import EvidenceUpload from './upload.jsx';
+import LoadingModal from '../LoadingModal.jsx';
+import showToast from '../showToast.js';
 import localforage from 'localforage';
 import { extractHighlightsFromPdf, updateEvidenceMarkupMetadata } from './../../utils/pdf/markup.js';
 
@@ -21,6 +23,7 @@ const EvidenceTable = ({ cases, setCases, pickedCase, setMarkupFilename }) => {
     const [pdfViewerStatus, setPdfViewerStatus] = React.useState('');
     const [pdfFilename, setPdfFilename] = React.useState(null);
     const [showUpload, setShowUpload] = React.useState(false);  
+    const [deletingEvidence, setDeletingEvidence] = React.useState(false);
     const pdfIframeRef = React.useRef(null);
     const pdfDocumentRef = React.useRef(null);
     const evidenceRef = React.useRef(evidence);
@@ -173,6 +176,7 @@ const EvidenceTable = ({ cases, setCases, pickedCase, setMarkupFilename }) => {
             console.warn(`Could not extract highlighted text from ${fileName}:`, error);
         }
 
+        if (pdfDocumentRef.current !== pdfDocument) return;
         pdfDocumentRef.current = {
             ...pdfDocument,
             bytes: bytes.slice(0),
@@ -503,19 +507,52 @@ const EvidenceTable = ({ cases, setCases, pickedCase, setMarkupFilename }) => {
         setCases(newCases);
     }; 
 
-    const deleteAllEvidence = () => {
-        if (window.confirm('Are you sure you want to delete ALL evidence files? This action cannot be undone.')) {
-            const newCases = JSON.parse(JSON.stringify(cases));
-            const currentEvidence = newCases[pickedCase].evidence;
-            currentEvidence.forEach(e => {
-                const fileKey = `${pickedCase}_${sanitizeForKey(e.fileName)}`;
-                localforage.removeItem(fileKey);
+    const deleteAllEvidence = async () => {
+        if (deletingEvidence || !window.confirm('Delete all evidence files and compiled packet PDFs for this case? This action cannot be undone.')) {
+            return;
+        }
+
+        const currentCase = cases[pickedCase];
+        const currentEvidence = currentCase.evidence || [];
+        const packetKeys = Object.keys(currentCase).filter(key => key.startsWith('evidencePacket_'));
+        const evidenceKeyPrefix = `${pickedCase}_`;
+        setDeletingEvidence(true);
+        closePdfViewer();
+        setMarkupFilename(null);
+
+        try {
+            await Promise.all(packetKeys.map(key => localforage.removeItem(`compiled_case_${pickedCase}_${key}`)));
+            const results = await Promise.allSettled(currentEvidence.map(async ({ fileName, storageKey }) => {
+                const fileKey = storageKey?.startsWith(evidenceKeyPrefix)
+                    ? storageKey
+                    : `${evidenceKeyPrefix}${sanitizeForKey(fileName)}`;
+                if (/\.pdf$/i.test(fileKey)) {
+                    await localforage.removeItem(fileKey.replace(/\.pdf$/i, '_markup.pdf'));
+                }
+                await localforage.removeItem(fileKey);
+            }));
+            const removed = new Set(currentEvidence.filter((_, index) => results[index].status === 'fulfilled'));
+            setCases(previous => {
+                const selectedCase = previous[pickedCase];
+                if (!selectedCase) return previous;
+                return {
+                    ...previous,
+                    [pickedCase]: {
+                        ...selectedCase,
+                        evidence: (selectedCase.evidence || []).filter(item => !removed.has(item)),
+                    },
+                };
             });
-            const compiledPacketKey = `compiled_case_${currentCase}_packet_${packetKey}`;
-            localforage.removeItem(compiledPacketKey);
-            newCases[pickedCase].evidence = [];
-            setEvidence([]);
-            setCases(newCases);
+            if (removed.size === currentEvidence.length) {
+                showToast('All evidence deleted.');
+            } else {
+                showToast('Some evidence files could not be deleted. Retry to remove the remaining files.', { variant: 'danger' });
+            }
+        } catch (error) {
+            console.error('Could not delete evidence:', error);
+            showToast('Could not delete evidence. Please try again.', { variant: 'danger' });
+        } finally {
+            setDeletingEvidence(false);
         }
     };
 
@@ -528,6 +565,7 @@ const EvidenceTable = ({ cases, setCases, pickedCase, setMarkupFilename }) => {
 
     return (
         <div className="mb-5"> 
+            <LoadingModal show={deletingEvidence} title="Deleting evidence" />
             <h1 className="my-4">Evidence Manager</h1>
             <div className="mb-2" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                 <input 
@@ -545,7 +583,7 @@ const EvidenceTable = ({ cases, setCases, pickedCase, setMarkupFilename }) => {
             </div>
             <div className="mt-3">
                 <button type="button" className="btn btn-primary" onClick={saveEvidence}>Save Evidence</button>
-                <button type="button" className="btn btn-danger ms-2" onClick={deleteAllEvidence}>Delete All Evidence</button>
+                <button type="button" className="btn btn-danger ms-2" onClick={deleteAllEvidence} disabled={deletingEvidence}>Delete All Evidence</button>
                 <button 
                     type="button" 
                     className="btn btn-primary ms-2" 

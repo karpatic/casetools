@@ -62,19 +62,16 @@ const EvidencePackets = ({ cases, setCases, pickedCase }) => {
     );
     
     React.useEffect(() => {
-        // contains packetData.{certificatePdf, evidencePacketPdf}
+        let cancelled = false;
         const fetchPacketData = async () => {
-            if (activeTab && !['new', 'upload'].includes(activeTab)) { 
-                const compiledPacketKey = `compiled_case_${pickedCase}_${activeTab}`;
-                const data = await localforage.getItem(compiledPacketKey);
-                // console.log('~~~~~~ datadatadatadatadata :', data);
-                setPacketData(data);
-            } else {
-                setPacketData(null);
-            }
+            const data = activeTab && !['new', 'upload'].includes(activeTab)
+                ? await localforage.getItem(`compiled_case_${pickedCase}_${activeTab}`)
+                : null;
+            if (!cancelled) setPacketData(data);
         };
         fetchPacketData();
-    }, [activeTab, currentCase]);
+        return () => { cancelled = true; };
+    }, [activeTab, currentCase, pickedCase, cases[pickedCase]?.evidence]);
 
     const addnewPacket = () => {
         console.log('addnewPacket:', newPacket);
